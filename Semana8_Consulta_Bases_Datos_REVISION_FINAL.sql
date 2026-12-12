@@ -1,0 +1,284 @@
+-- ==========================================
+-- SEMANA 8 - CONSULTA DE BASES DE DATOS
+-- ==========================================
+
+-- ==========================================
+-- USUARIO ADMIN
+-- CASO 1: ESTRATEGIA DE SEGURIDAD
+-- ==========================================
+
+-- Creacion de usuarios
+CREATE USER PRY2205_USER1
+IDENTIFIED BY "User1_Semana8_2026";
+
+CREATE USER PRY2205_USER2
+IDENTIFIED BY "User2_Semana8_2026";
+
+GRANT CREATE SESSION TO PRY2205_USER1;
+GRANT CREATE SESSION TO PRY2205_USER2;
+
+-- ==========================================
+-- CASO 1: CREACION DE ROLES
+-- Ejecutar como ADMIN
+-- ==========================================
+
+CREATE ROLE PRY2205_ROL_D;
+
+CREATE ROLE PRY2205_ROL_P;
+
+-- ==========================================
+-- CASO 1: ASIGNACION DE ROLES
+-- Ejecutar como ADMIN
+-- ==========================================
+
+GRANT PRY2205_ROL_D TO PRY2205_USER1;
+
+GRANT PRY2205_ROL_P TO PRY2205_USER2;
+
+GRANT CREATE TABLE,
+      CREATE VIEW,
+      CREATE INDEX,
+      CREATE SYNONYM,
+      CREATE PUBLIC SYNONYM
+TO PRY2205_ROL_D;
+
+-- Privilegio necesario para crear la secuencia del Caso 2
+GRANT CREATE SEQUENCE TO PRY2205_ROL_P;
+
+GRANT UNLIMITED TABLESPACE TO PRY2205_USER1;
+
+
+-- ==========================================
+-- CASO 1: PRIVILEGIOS PARA USER2
+-- Ejecutar como PRY2205_USER1
+-- ==========================================
+
+-- Permisos de consulta
+GRANT SELECT ON PRESTAMO TO PRY2205_ROL_P;
+GRANT SELECT ON LIBRO TO PRY2205_ROL_P;
+GRANT SELECT ON EJEMPLAR TO PRY2205_ROL_P;
+GRANT SELECT ON ALUMNO TO PRY2205_ROL_P;
+GRANT SELECT ON CARRERA TO PRY2205_ROL_P;
+GRANT SELECT ON VALOR_MULTA_PRESTAMO TO PRY2205_ROL_P;
+GRANT SELECT ON REBAJA_MULTA TO PRY2205_ROL_P;
+
+-- Permiso para almacenar el informe
+GRANT INSERT ON DETALLE_PRESTAMO_MENSUAL
+TO PRY2205_ROL_P;
+
+-- Permitir que USER2 consulte el informe mensual
+GRANT READ ON DETALLE_PRESTAMO_MENSUAL
+TO PRY2205_ROL_P;
+
+-- ==========================================
+-- CASO 1: CREACION DE SINONIMOS PUBLICOS
+-- Ejecutar como PRY2205_USER1
+-- ==========================================
+
+CREATE PUBLIC SYNONYM S_PRESTAMO
+FOR PRY2205_USER1.PRESTAMO;
+
+CREATE PUBLIC SYNONYM S_LIBRO
+FOR PRY2205_USER1.LIBRO;
+
+CREATE PUBLIC SYNONYM S_EJEMPLAR
+FOR PRY2205_USER1.EJEMPLAR;
+
+CREATE PUBLIC SYNONYM S_ALUMNO
+FOR PRY2205_USER1.ALUMNO;
+
+CREATE PUBLIC SYNONYM S_CARRERA
+FOR PRY2205_USER1.CARRERA;
+
+CREATE PUBLIC SYNONYM S_VALOR_MULTA
+FOR PRY2205_USER1.VALOR_MULTA_PRESTAMO;
+
+CREATE PUBLIC SYNONYM S_REBAJA_MULTA
+FOR PRY2205_USER1.REBAJA_MULTA;
+
+CREATE PUBLIC SYNONYM S_DETALLE_MENSUAL
+FOR PRY2205_USER1.DETALLE_PRESTAMO_MENSUAL;
+
+
+-- ==========================================
+-- CASO 1: SINONIMOS PRIVADOS
+-- Ejecutar como PRY2205_USER1
+-- ==========================================
+
+CREATE SYNONYM S_PRESTAMO FOR PRESTAMO;
+CREATE SYNONYM S_LIBRO FOR LIBRO;
+CREATE SYNONYM S_EJEMPLAR FOR EJEMPLAR;
+CREATE SYNONYM S_ALUMNO FOR ALUMNO;
+CREATE SYNONYM S_CARRERA FOR CARRERA;
+CREATE SYNONYM S_VALOR_MULTA FOR VALOR_MULTA_PRESTAMO;
+CREATE SYNONYM S_REBAJA_MULTA FOR REBAJA_MULTA;
+CREATE SYNONYM S_DETALLE_MENSUAL FOR DETALLE_PRESTAMO_MENSUAL;
+
+
+-- ==========================================
+-- USUARIO PRY2205_USER2
+-- CASO 2: CREACION DEL INFORME MENSUAL
+-- ==========================================
+
+-- Creacion de secuencia
+CREATE SEQUENCE SEQ_DET_PRESTAMO_MENSUAL
+START WITH 1
+INCREMENT BY 1
+NOCACHE
+NOCYCLE;
+
+
+-- ==================================================
+-- USUARIO: PRY2205_USER2
+-- CASO 2: INSERCION DEL INFORME MENSUAL
+-- ==================================================
+
+INSERT INTO S_DETALLE_MENSUAL (
+    CORRELATIVO,
+    FECHA_PROCESO,
+    PRESTAMOID,
+    LIBRO,
+    EJEMPLARID,
+    ALUMNO,
+    CARRERA,
+    DIAS_ATRASO_DEVOLUCION,
+    VALOR_MULTA
+)
+SELECT
+    SEQ_DET_PRESTAMO_MENSUAL.NEXTVAL AS CORRELATIVO,
+
+    TO_CHAR(SYSDATE, 'MM/YYYY') AS FECHA_PROCESO,
+
+    P.PRESTAMOID AS PRESTAMOID,
+
+    L.NOMBRE_LIBRO AS LIBRO,
+
+    P.EJEMPLARID AS EJEMPLARID,
+
+    INITCAP(TRIM(
+        A.NOMBRE || ' ' || A.APATERNO || ' ' || A.AMATERNO
+    )) AS ALUMNO,
+
+    C.DESCRIPCION AS CARRERA,
+
+    GREATEST(
+        TRUNC(NVL(P.FECHA_ENTREGA, SYSDATE))
+        - TRUNC(P.FECHA_TERMINO),
+        0
+    ) AS DIAS_ATRASO_DEVOLUCION,
+
+    CASE
+        WHEN NVL(P.FECHA_ENTREGA, SYSDATE)
+             <= P.FECHA_TERMINO
+        THEN 0
+        ELSE ROUND(
+            NVL(
+                (
+                    SELECT MAX(V.VALOR_MULTA)
+                    FROM S_VALOR_MULTA V
+                    WHERE GREATEST(
+                        TRUNC(NVL(P.FECHA_ENTREGA, SYSDATE))
+                        - TRUNC(P.FECHA_TERMINO), 0
+                    ) BETWEEN V.CANT_DIAS_INI
+                        AND V.CANT_DIAS_TER
+                ), 0
+            ) *
+            (
+                1 - NVL(
+                    (
+                        SELECT MAX(R.PORC_REBAJA_MULTA)
+                        FROM S_REBAJA_MULTA R
+                        WHERE R.CARRERAID = A.CARRERAID
+                    ), 0
+                ) / 100
+            )
+        )
+    END AS VALOR_MULTA
+
+FROM S_PRESTAMO P
+
+JOIN S_LIBRO L
+    ON P.LIBROID = L.LIBROID
+
+JOIN S_EJEMPLAR E
+    ON P.LIBROID = E.LIBROID
+   AND P.EJEMPLARID = E.EJEMPLARID
+
+JOIN S_ALUMNO A
+    ON P.ALUMNOID = A.ALUMNOID
+
+JOIN S_CARRERA C
+    ON A.CARRERAID = C.CARRERAID
+
+WHERE P.FECHA_INICIO >=
+    TRUNC(ADD_MONTHS(SYSDATE, -12), 'MM')
+
+AND P.FECHA_INICIO <
+    TRUNC(ADD_MONTHS(SYSDATE, -11), 'MM');
+    
+COMMIT;
+
+
+
+-- ==================================================
+-- USUARIO: PRY2205_USER1
+-- CASO 3.1: CREACION DE VISTA
+-- ==================================================
+
+CREATE OR REPLACE VIEW VW_RESUMEN_PRESTAMO_MENSUAL AS
+
+SELECT
+    ROW_NUMBER() OVER (
+        ORDER BY D.CARRERA, D.FECHA_PROCESO
+    ) AS CORRELATIVO,
+
+    D.FECHA_PROCESO AS FECHA_PROCESO,
+
+    D.CARRERA AS CARRERA,
+
+    (
+        SELECT COUNT(*)
+        FROM S_ALUMNO A
+        JOIN S_CARRERA C
+            ON A.CARRERAID = C.CARRERAID
+        WHERE C.DESCRIPCION = D.CARRERA
+    ) AS TOTAL_ALUMNOS_CARRERA,
+
+    COUNT(DISTINCT D.ALUMNO)
+        AS TOTAL_ALUMNOS_SOLIC_LIBRO,
+
+    SUM(
+        CASE
+            WHEN D.DIAS_ATRASO_DEVOLUCION = 0 THEN 1
+            ELSE 0
+        END
+    ) AS TOTAL_DEVOL_EN_PLAZO,
+
+    SUM(
+        CASE
+            WHEN D.DIAS_ATRASO_DEVOLUCION > 0 THEN 1
+            ELSE 0
+        END
+    ) AS TOTAL_DEVOL_FUERA_PLAZO,
+
+    SUM(NVL(D.VALOR_MULTA, 0))
+        AS VALOR_TOTAL_MULTA
+
+FROM S_DETALLE_MENSUAL D
+
+GROUP BY
+    D.FECHA_PROCESO,
+    D.CARRERA;
+
+
+-- ==================================================
+-- USUARIO: PRY2205_USER1
+-- CASO 3.2: CREACION DE INDICE
+-- ==================================================
+
+CREATE INDEX IDX_DET_PRESTAMO_CARRERA_FECHA
+ON DETALLE_PRESTAMO_MENSUAL (CARRERA, FECHA_PROCESO);
+
+-- Indice para optimizar la busqueda de alumnos por carrera
+CREATE INDEX IDX_ALUMNO_CARRERA
+ON ALUMNO (CARRERAID);
